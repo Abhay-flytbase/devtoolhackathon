@@ -1,0 +1,46 @@
+{
+  "name": "dependency-git-mcp",
+  "version": "1.0.0",
+  "description": "Git for Dependencies - MCP Server for dependency change tracking and LLM-safe bug fixing",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "clean": "rimraf dist"
+  },
+  "keywords": [
+    "mcp",
+    "dependencies",
+    "git",
+    "claude",
+    "debugging",
+    "llm"
+  ],
+  "author": "Hackathon Team",
+  "license": "MIT",
+  "dependencies": {
+    "@babel/parser": "^7.23.6",
+    "@babel/traverse": "^7.23.6",
+    "@babel/types": "^7.23.6",
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "chalk": "^5.3.0",
+    "commander": "^11.1.0",
+    "fs-extra": "^11.2.0",
+    "glob": "^10.3.10",
+    "minimatch": "^9.0.3",
+    "mongodb": "^6.3.0",
+    "neo4j-driver": "^5.15.0",
+    "typescript": "^5.3.3",
+    "uuid": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/babel__traverse": "^7.28.0",
+    "@types/fs-extra": "^11.0.4",
+    "@types/node": "^20.10.5",
+    "@types/uuid": "^9.0.7",
+    "rimraf": "^5.0.5",
+    "tsx": "^4.6.2"
+  }
+}
