@@ -1,0 +1,139 @@
+application "dependency-git-showcase" {
+  # Public API Gateway - Single entry point for all client requests
+  service "api-router" {
+    visibility = "public"
+  }
+
+  # Private Services - Internal microservices with specific responsibilities
+  service "auth-service" {
+    visibility = "private"
+  }
+
+  service "product-service" {
+    visibility = "private"
+  }
+
+  service "order-service" {
+    visibility = "private"
+  }
+
+  service "payment-service" {
+    visibility = "private"
+  }
+
+  service "inventory-service" {
+    visibility = "private"
+  }
+
+  service "user-service" {
+    visibility = "private"
+  }
+
+  service "email-service" {
+    visibility = "private"
+  }
+
+  service "cache-service" {
+    visibility = "private"
+  }
+
+  service "analytics-service" {
+    visibility = "private"
+  }
+
+  # SmartSQL Databases - AI-powered databases for business data
+  smartsql "user-database" {}
+
+  smartsql "product-database" {}
+
+  smartsql "order-database" {}
+
+  smartsql "inventory-database" {}
+
+  # SmartBuckets - AI-powered storage for content and analytics
+  smartbucket "product-images" {}
+
+  smartbucket "analytics-data" {}
+
+  # SmartMemory - AI agent memory for user preferences
+  smartmemory "user-preferences" {}
+
+  # Actors - Stateful compute for sessions and reservations
+  actor "user-sessions" {
+    visibility = "application"
+  }
+
+  actor "inventory-reservations" {
+    visibility = "application"
+  }
+
+  actor "cache-coordinator" {
+    visibility = "application"
+  }
+
+  # KV Cache - High-performance caching
+  kv_cache "session-cache" {}
+
+  kv_cache "product-cache" {}
+
+  kv_cache "rate-limit-cache" {}
+
+  # Message Queues - Asynchronous processing
+  queue "order-processing" {}
+
+  queue "email-notifications" {}
+
+  queue "analytics-events" {}
+
+  queue "payment-processing" {}
+
+  # Observers - Event-driven processing
+  observer "order-processor" {
+    source {
+      queue = "order-processing"
+    }
+  }
+
+  observer "email-processor" {
+    source {
+      queue = "email-notifications"
+    }
+  }
+
+  observer "analytics-processor" {
+    source {
+      queue = "analytics-events"
+    }
+  }
+
+  observer "payment-processor" {
+    source {
+      queue = "payment-processing"
+    }
+  }
+
+  # Application Secrets - Sensitive configuration
+  env "JWT_SECRET" {
+    secret = true
+  }
+
+  env "STRIPE_SECRET_KEY" {
+    secret = true
+  }
+
+  env "STRIPE_WEBHOOK_SECRET" {
+    secret = true
+  }
+
+  env "SMTP_PASSWORD" {
+    secret = true
+  }
+
+  env "INVENTORY_API_KEY" {
+    secret = true
+  }
+
+  env "ANALYTICS_API_KEY" {
+    secret = true
+  }
+}

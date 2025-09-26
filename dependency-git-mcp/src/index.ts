@@ -11,21 +11,19 @@ import {
 
 import { Neo4jDatabase } from './database/neo4j.js';
 import { MongoDatabase } from './database/mongodb.js';
-import { MockNeo4jDatabase } from './database/mock-neo4j.js';
-import { MockMongoDatabase } from './database/mock-mongodb.js';
 import { DependencyGitCommands } from './tools/dep-commands.js';
 import { InvisibleDependencyDetector } from './parsers/invisible-deps.js';
+import { DependencyChangeTracker } from './core/change-tracker.js';
 import { v4 as uuidv4 } from 'uuid';
 
 class DependencyGitMCPServer {
   private server: Server;
-  private neo4j: Neo4jDatabase | MockNeo4jDatabase;
-  private mongo: MongoDatabase | MockMongoDatabase;
+  private neo4j: Neo4jDatabase;
+  private mongo: MongoDatabase;
   private depCommands: DependencyGitCommands;
   private dependencyDetector: InvisibleDependencyDetector;
-  private demoMode: boolean;
-
-  constructor(demoMode: boolean = false) {
+  private changeTracker: DependencyChangeTracker;
+  constructor() {
     this.server = new Server(
       {
         name: 'dependency-git-mcp',
@@ -38,21 +36,14 @@ class DependencyGitMCPServer {
       }
     );
 
-    this.demoMode = demoMode;
-
-    // Initialize databases (demo mode by default for hackathon)
-    if (this.demoMode) {
-      console.log('🎪 Starting in Demo Mode (no external DB dependencies)');
-      this.neo4j = new MockNeo4jDatabase();
-      this.mongo = new MockMongoDatabase();
-    } else {
-      console.log('🔧 Starting in Production Mode (requires Neo4j and MongoDB)');
-      this.neo4j = new Neo4jDatabase();
-      this.mongo = new MongoDatabase();
-    }
+    // Initialize databases
+    console.log('🔧 Starting with Neo4j and MongoDB');
+    this.neo4j = new Neo4jDatabase();
+    this.mongo = new MongoDatabase();
 
     this.depCommands = new DependencyGitCommands(this.neo4j, this.mongo);
     this.dependencyDetector = new InvisibleDependencyDetector();
+    this.changeTracker = new DependencyChangeTracker(this.neo4j, this.mongo);
 
     this.setupHandlers();
   }
@@ -92,6 +83,15 @@ class DependencyGitMCPServer {
 
           case 'auto_track_changes':
             return await this.handleAutoTrackChanges(args);
+
+          case 'start_real_time_tracking':
+            return await this.handleStartRealTimeTracking(args);
+
+          case 'stop_real_time_tracking':
+            return await this.handleStopRealTimeTracking(args);
+
+          case 'get_change_events':
+            return await this.handleGetChangeEvents(args);
 
           default:
             throw new Error(`Unknown tool: ${name}`);
@@ -294,6 +294,65 @@ class DependencyGitMCPServer {
           required: ['enabled'],
         },
       },
+      {
+        name: 'start_real_time_tracking',
+        description: 'Start real-time dependency change tracking',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectRoot: {
+              type: 'string',
+              description: 'Root directory of the project to track',
+              required: true,
+            },
+            watchPatterns: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'File patterns to watch (e.g., ["src/**/*.ts", "lib/**/*.js"])',
+            },
+            ignorePatterns: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Patterns to ignore (e.g., ["node_modules/**", ".git/**"])',
+            },
+          },
+          required: ['projectRoot'],
+        },
+      },
+      {
+        name: 'stop_real_time_tracking',
+        description: 'Stop real-time dependency change tracking',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+        },
+      },
+      {
+        name: 'get_change_events',
+        description: 'Get recent dependency change events',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            limit: {
+              type: 'number',
+              description: 'Maximum number of events to return',
+            },
+            since: {
+              type: 'string',
+              description: 'Show events since this date (ISO format)',
+            },
+            file: {
+              type: 'string',
+              description: 'Filter by file name pattern',
+            },
+            type: {
+              type: 'string',
+              enum: ['added', 'modified', 'deleted'],
+              description: 'Filter by change type',
+            },
+          },
+        },
+      },
     ];
   }
 
@@ -483,6 +542,26 @@ class DependencyGitMCPServer {
   }
 
   private async handleTrackChange(args: any) {
+    // If real-time tracking is enabled, use the change tracker
+    if (this.changeTracker.isTrackingEnabled()) {
+      const changeEvent = await this.changeTracker.trackManualChange(
+        args.files,
+        args.description,
+        args.author
+      );
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `✅ Change tracked with dependency analysis: ${changeEvent.id.substring(0, 8)} - ${args.description}\n` +
+                  `📊 Dependency changes: +${changeEvent.dependencyChanges.added.length} -${changeEvent.dependencyChanges.removed.length}`,
+          },
+        ],
+      };
+    }
+
+    // Fallback to legacy tracking
     const commit = {
       id: uuidv4(),
       timestamp: new Date(),
@@ -522,6 +601,141 @@ class DependencyGitMCPServer {
         },
       ],
     };
+  }
+
+  private async handleStartRealTimeTracking(args: any) {
+    try {
+      const options = {
+        projectRoot: args.projectRoot,
+        watchPatterns: args.watchPatterns || ['**/*.ts', '**/*.js', '**/*.tsx', '**/*.jsx'],
+        ignorePatterns: args.ignorePatterns || ['node_modules/**', '.git/**', 'dist/**', 'build/**'],
+        enabled: true,
+      };
+
+      await this.changeTracker.startTracking(options);
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `🔍 Real-time dependency tracking started!\n` +
+                  `📁 Project: ${options.projectRoot}\n` +
+                  `👀 Watching: ${options.watchPatterns.join(', ')}\n` +
+                  `🚫 Ignoring: ${options.ignorePatterns.join(', ')}\n\n` +
+                  `The system will now automatically:\n` +
+                  `• Detect file changes in real-time\n` +
+                  `• Update Neo4j dependency relationships\n` +
+                  `• Log change events to MongoDB\n` +
+                  `• Track silent dependencies (API calls, DB queries, etc.)\n` +
+                  `• Provide autonomous change analysis`,
+          },
+        ],
+      };
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `❌ Failed to start real-time tracking: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
+      };
+    }
+  }
+
+  private async handleStopRealTimeTracking(args: any) {
+    try {
+      await this.changeTracker.stopTracking();
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `🛑 Real-time dependency tracking stopped.\n` +
+                  `All file watchers have been closed and resources cleaned up.`,
+          },
+        ],
+      };
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `❌ Failed to stop tracking: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
+      };
+    }
+  }
+
+  private async handleGetChangeEvents(args: any) {
+    try {
+      const options = {
+        limit: args.limit || 20,
+        since: args.since ? new Date(args.since) : undefined,
+        file: args.file,
+        type: args.type,
+      };
+
+      const events = await this.mongo.getRecentChangeEvents(options);
+
+      if (events.length === 0) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `📭 No change events found matching your criteria.`,
+            },
+          ],
+        };
+      }
+
+      const formattedOutput = [
+        `# Recent Dependency Change Events (${events.length} found)`,
+        '',
+        ...events.map(event => [
+          `## ${event.type.toUpperCase()}: ${event.file}`,
+          `**🕒 Time:** ${new Date(event.timestamp).toLocaleString()}`,
+          `**👤 Author:** ${event.author}`,
+          `**📊 Changes:** +${event.dependencyChanges.added.length} dependencies, -${event.dependencyChanges.removed.length} dependencies`,
+          '',
+          event.dependencyChanges.added.length > 0 ? [
+            `**➕ Added Dependencies:**`,
+            ...event.dependencyChanges.added.map((dep: any) =>
+              `  • ${dep.source} → ${dep.target} (${dep.type})`
+            ),
+          ].join('\n') : '',
+          '',
+          event.dependencyChanges.removed.length > 0 ? [
+            `**➖ Removed Dependencies:**`,
+            ...event.dependencyChanges.removed.map((dep: any) =>
+              `  • ${dep.source} → ${dep.target} (${dep.type})`
+            ),
+          ].join('\n') : '',
+          '',
+          `---`,
+          '',
+        ].join('\n')),
+      ].join('\n');
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: formattedOutput,
+          },
+        ],
+      };
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `❌ Failed to get change events: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
+      };
+    }
   }
 
   private generateHash(content: string): string {

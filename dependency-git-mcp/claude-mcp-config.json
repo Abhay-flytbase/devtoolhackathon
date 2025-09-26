@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "dependency-git": {
+      "command": "node",
+      "args": ["dist/index.js"],
+      "cwd": "/Users/abhaysinghthakur/Desktop/repos/AI/devtools/dependency-git-mcp"
+    }
+  }
+}

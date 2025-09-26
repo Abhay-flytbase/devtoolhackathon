@@ -1,8 +1,6 @@
 // Core Git-like commands for dependency tracking
 import { Neo4jDatabase } from '../database/neo4j.js';
 import { MongoDatabase } from '../database/mongodb.js';
-import { MockNeo4jDatabase } from '../database/mock-neo4j.js';
-import { MockMongoDatabase } from '../database/mock-mongodb.js';
 import {
   DependencyCommit,
   BlameResult,
@@ -14,25 +12,18 @@ import {
   BlameOptions,
   ImpactOptions
 } from '../core/types.js';
-import { DemoDataGenerator } from './demo-data.js';
 import { v4 as uuidv4 } from 'uuid';
 import chalk from 'chalk';
 
 export class DependencyGitCommands {
-  private neo4j: Neo4jDatabase | MockNeo4jDatabase;
-  private mongo: MongoDatabase | MockMongoDatabase;
+  private neo4j: Neo4jDatabase;
+  private mongo: MongoDatabase;
 
-  constructor(neo4j: Neo4jDatabase | MockNeo4jDatabase, mongo: MongoDatabase | MockMongoDatabase) {
+  constructor(neo4j: Neo4jDatabase, mongo: MongoDatabase) {
     this.neo4j = neo4j;
     this.mongo = mongo;
   }
 
-  // Static factory for demo mode
-  static createDemo(): DependencyGitCommands {
-    const mockNeo4j = new MockNeo4jDatabase();
-    const mockMongo = new MockMongoDatabase();
-    return new DependencyGitCommands(mockNeo4j, mockMongo);
-  }
 
   /**
    * dep_log - Show dependency change timeline (like "git log")
@@ -62,17 +53,11 @@ export class DependencyGitCommands {
    */
   async depBlame(file: string, options: BlameOptions = {}): Promise<BlameResult> {
     try {
-      // For demo purposes, use our authentication bug scenario
-      if (file.includes('auth.js') || file === 'auth.js') {
-        return this.generateDemoBlameResult(file, options);
-      }
-
       // Find the most recent commit that affected this file
       const commit = await this.neo4j.findCommitByFileAndLine(file, options.line);
 
       if (!commit) {
-        // If no commits found, generate a realistic demo result
-        return this.generateDemoBlameResult(file, options);
+        throw new Error(`No commits found affecting ${file}${options.line ? ` at line ${options.line}` : ''}`);
       }
 
       // Get related commits for context
@@ -95,8 +80,7 @@ export class DependencyGitCommands {
         bugAnalysis
       };
     } catch (error) {
-      // Fallback to demo data for smooth demo experience
-      return this.generateDemoBlameResult(file, options);
+      throw new Error(`Failed to blame ${file}: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
 
@@ -361,69 +345,15 @@ export class DependencyGitCommands {
     return 'Standard fix approach: targeted changes with appropriate testing and monitoring.';
   }
 
-  // Demo data generation methods for smooth hackathon demo
-  private generateDemoBlameResult(file: string, options: BlameOptions): BlameResult {
-    const demoScenario = DemoDataGenerator.generateBlameScenario(file, options.line);
 
-    return {
-      file,
-      line: options.line,
-      commit: demoScenario.originCommit,
-      relatedCommits: DemoDataGenerator.generateAuthBugScenario().filter(c => c.id !== demoScenario.originCommit.id),
-      bugAnalysis: {
-        likelyCause: demoScenario.bugDescription,
-        affectedSystems: demoScenario.affectedSystems,
-        riskLevel: demoScenario.originCommit.bugRisk
-      }
-    };
-  }
-
-  private generateDemoImpactAnalysis(targetFiles: string[]): ImpactAnalysis {
-    const demoScenario = DemoDataGenerator.generateImpactScenario(targetFiles);
-
-    const riskLevel = demoScenario.affectedEndpoints.length > 10 ? 'CRITICAL' :
-                     demoScenario.affectedEndpoints.length > 5 ? 'HIGH' :
-                     demoScenario.affectedEndpoints.length > 2 ? 'MEDIUM' : 'LOW';
-
-    return {
-      targetFiles,
-      affectedSystems: demoScenario.affectedEndpoints,
-      riskLevel: riskLevel as any,
-      dangerZones: demoScenario.affectedComponents.map(component => ({
-        file: component,
-        reason: 'Component depends on authentication state',
-        affectedCount: 1
-      })),
-      recommendations: [
-        '🚨 CRITICAL: This change affects authentication flow',
-        '⚠️ Test all protected routes after changes',
-        '🔄 Consider gradual rollout for auth changes',
-        '📊 Monitor error rates on affected endpoints',
-        '🛡️ Have rollback plan ready for auth issues'
-      ],
-      safetyChecks: [
-        'Verify JWT validation logic is correct',
-        'Test session management edge cases',
-        'Check all protected API endpoints',
-        'Validate error handling for auth failures',
-        'Ensure backwards compatibility with existing tokens'
-      ]
-    };
-  }
-
-  // Enhanced dep_impact with demo data
+  // dep_impact - Analyze potential impact of changes
   async depImpact(
     targetFiles: string[],
     fixDescription: string,
     options: ImpactOptions = {}
   ): Promise<ImpactAnalysis> {
     try {
-      // For demo purposes, provide rich impact analysis
-      if (targetFiles.some(f => f.includes('auth') || f.includes('middleware'))) {
-        return this.generateDemoImpactAnalysis(targetFiles);
-      }
-
-      // Try real analysis first
+      // Real analysis
       const impact = await this.mongo.getImpactAnalysis(targetFiles);
 
       // Get graph-based impact analysis
@@ -460,8 +390,7 @@ export class DependencyGitCommands {
         safetyChecks
       };
     } catch (error) {
-      // Fallback to demo data for smooth demo experience
-      return this.generateDemoImpactAnalysis(targetFiles);
+      throw new Error(`Failed to analyze impact for ${targetFiles.join(', ')}: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
 }

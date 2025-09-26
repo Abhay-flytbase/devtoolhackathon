@@ -46,7 +46,9 @@ async function initializeDemoData() {
     }
 
     // Save dependencies to MongoDB
-    await mongo.saveInvisibleDependencies(realDependencies);
+    for (const dep of realDependencies) {
+      await mongo.saveInvisibleDependency(dep);
+    }
 
     // Create Neo4j relationships
     await createNeo4jRelationships(neo4j, commits, realDependencies);

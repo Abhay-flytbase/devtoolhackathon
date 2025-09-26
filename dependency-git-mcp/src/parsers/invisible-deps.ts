@@ -109,15 +109,55 @@ export class InvisibleDependencyDetector {
       confidence: 0.6,
       examples: ['https://api.stripe.com', 'http://localhost:3000'],
     },
+
+    // Import Dependencies
+    {
+      name: 'es6-import',
+      type: 'import_dependency',
+      patterns: [
+        /import\s+(?:{[^}]*}|\*\s+as\s+\w+|\w+)\s+from\s+['"`]([^'"`]+)['"`]/g,
+        /import\s+['"`]([^'"`]+)['"`]/g,
+      ],
+      confidence: 0.95,
+      examples: ['import { Service } from "./service"', 'import "./styles.css"'],
+    },
+    {
+      name: 'require-import',
+      type: 'import_dependency',
+      patterns: [
+        /require\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g,
+      ],
+      confidence: 0.95,
+      examples: ['require("./module")', 'require("express")'],
+    },
+    {
+      name: 'dynamic-import',
+      type: 'import_dependency',
+      patterns: [
+        /import\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/g,
+      ],
+      confidence: 0.9,
+      examples: ['import("./lazy-component")', 'import("../utils")'],
+    },
   ];
 
   async scanPath(scanPath: string, options: DiscoveryOptions): Promise<InvisibleDependency[]> {
     const dependencies: InvisibleDependency[] = [];
 
     try {
-      // Get all files to scan
-      const filePattern = path.join(scanPath, '**/*.{js,ts,jsx,tsx,py,go,java}');
-      const files = await glob(filePattern, { ignore: ['**/node_modules/**', '**/dist/**', '**/.git/**'] });
+      // Get all TypeScript files to scan
+      const filePattern = path.join(scanPath, '**/*.ts');
+      const files = await glob(filePattern, {
+        ignore: [
+          '**/node_modules/**',
+          '**/dist/**',
+          '**/.git/**',
+          '**/build/**',
+          '**/coverage/**',
+          '**/.next/**',
+          '**/target/**'
+        ]
+      });
 
       console.log(`🔍 Scanning ${files.length} files for invisible dependencies...`);
 
@@ -181,6 +221,10 @@ export class InvisibleDependencyDetector {
           },
           MemberExpression: (path: any) => {
             const deps = this.analyzeMemberExpression(filePath, path.node, content);
+            dependencies.push(...deps);
+          },
+          ImportDeclaration: (path: any) => {
+            const deps = this.analyzeImportDeclaration(filePath, path.node, content);
             dependencies.push(...deps);
           },
         });
@@ -321,6 +365,34 @@ export class InvisibleDependencyDetector {
           examples: [this.getCodeSnippet(content, node)],
         });
       }
+    }
+
+    return dependencies;
+  }
+
+  private analyzeImportDeclaration(filePath: string, node: t.ImportDeclaration, content: string): InvisibleDependency[] {
+    const dependencies: InvisibleDependency[] = [];
+
+    if (t.isStringLiteral(node.source)) {
+      const importPath = node.source.value;
+
+      // Determine confidence based on import type
+      let confidence = 0.95;
+      if (importPath.startsWith('.') || importPath.startsWith('/')) {
+        confidence = 0.98; // Local imports are very reliable
+      } else if (importPath.includes('@')) {
+        confidence = 0.90; // Scoped packages
+      }
+
+      dependencies.push({
+        type: 'import_dependency',
+        source: filePath,
+        target: importPath,
+        pattern: 'ast-import-declaration',
+        confidence,
+        detectedAt: new Date(),
+        examples: [this.getCodeSnippet(content, node)],
+      });
     }
 
     return dependencies;

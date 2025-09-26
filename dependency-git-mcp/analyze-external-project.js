@@ -11,7 +11,7 @@ import path from 'path';
 
 async function analyzeExternalProject(projectPath) {
   console.log(`🔍 Analyzing External Project: ${projectPath}`);
-  console.log('=' * 60);
+  console.log('='.repeat(60));
 
   if (!fs.existsSync(projectPath)) {
     console.error(`❌ Project path not found: ${projectPath}`);
@@ -40,9 +40,25 @@ async function analyzeExternalProject(projectPath) {
     console.log('🔍 Scanning for invisible dependencies...');
     const dependencies = await detector.scanPath(projectPath, {
       confidence: 0.7,
-      patterns: ['api_call', 'db_query', 'rmq_publish', 'env_var', 'external_service']
+      patterns: ['api_call', 'db_query', 'rmq_publish', 'env_var', 'external_service', 'import_dependency']
     });
     console.log(`✅ Found ${dependencies.length} invisible dependencies`);
+
+    // Debug: Show original dependency types before filtering
+    const originalTypeDistribution = dependencies.reduce((acc, dep) => {
+      acc[dep.type] = (acc[dep.type] || 0) + 1;
+      return acc;
+    }, {});
+    console.log('🔍 Original dependency types before filtering:', originalTypeDistribution);
+
+    // Debug: Show sample silent dependencies before filtering
+    const originalSilentDeps = dependencies.filter(dep => dep.type !== 'import_dependency');
+    if (originalSilentDeps.length > 0) {
+      console.log(`🎯 Sample silent dependencies before filtering (${originalSilentDeps.length} total):`);
+      originalSilentDeps.slice(0, 5).forEach(dep => {
+        console.log(`      ${dep.type}: ${dep.source} -> ${dep.target}`);
+      });
+    }
 
     // Step 3: Create dependency commits based on Git history
     console.log('📝 Creating dependency commits...');
@@ -51,23 +67,113 @@ async function analyzeExternalProject(projectPath) {
     // Step 4: Populate databases
     console.log('💾 Populating databases...');
 
+    // Filter out node_modules dependencies for database storage
+    // Keep dependencies that originate from our repo files (excluding node_modules sources)
+    // For import dependencies: both source and target must be in our repo
+    // For silent dependencies: source must be in our repo, target can be external
+    const repoLevelDependencies = dependencies.filter(dep => {
+      const sourceInRepo = !dep.source.includes('node_modules');
+
+      // Debug specific auth-service/index.ts import
+      if (dep.source && dep.source.includes('auth-service/index.ts') && dep.target === './raindrop.gen') {
+        console.log(`🐛 [FILTER DEBUG] Auth service import:`, {
+          source: dep.source,
+          target: dep.target,
+          sourceInRepo,
+          targetNodeModules: dep.target.includes('node_modules'),
+          willPass: sourceInRepo && !dep.target.includes('node_modules')
+        });
+      }
+
+      if (dep.type === 'import_dependency') {
+        // For imports, both source and target should be in our repo
+        return sourceInRepo && !dep.target.includes('node_modules');
+      } else {
+        // For silent dependencies (API calls, DB queries, etc.), only source needs to be in our repo
+        return sourceInRepo;
+      }
+    });
+
+    console.log(`📊 Filtered to ${repoLevelDependencies.length} repo-level dependencies (excluding ${dependencies.length - repoLevelDependencies.length} node_modules deps)`);
+
+    // Debug: Show types in filtered dependencies
+    const typeDistribution = repoLevelDependencies.reduce((acc, dep) => {
+      acc[dep.type] = (acc[dep.type] || 0) + 1;
+      return acc;
+    }, {});
+    console.log('🔍 Filtered dependency types:', typeDistribution);
+
+    // Update dependency commits to only include repo-level dependencies
+    const filteredDependencyCommits = dependencyCommits.map(commit => ({
+      ...commit,
+      invisibleDeps: commit.invisibleDeps.filter(dep => {
+        const sourceInRepo = !dep.source.includes('node_modules');
+
+        if (dep.type === 'import_dependency') {
+          // For imports, both source and target should be in our repo
+          return sourceInRepo && !dep.target.includes('node_modules');
+        } else {
+          // For silent dependencies (API calls, DB queries, etc.), only source needs to be in our repo
+          return sourceInRepo;
+        }
+      })
+    }));
+
     // Save to MongoDB
-    for (const commit of dependencyCommits) {
+    for (const commit of filteredDependencyCommits) {
       await mongo.saveCommit(commit);
     }
-    await mongo.saveInvisibleDependencies(dependencies);
+    for (const dep of repoLevelDependencies) {
+      await mongo.saveInvisibleDependency(dep);
+    }
 
-    // Create Neo4j relationships
-    await createProjectGraph(neo4j, dependencyCommits, dependencies);
+    // Create file-centric Neo4j dependency graph
+    console.log('🕸️ Debug: Passing dependencies to Neo4j graph creation...');
+    console.log(`   📊 Total repo-level dependencies: ${repoLevelDependencies.length}`);
+
+    // Debug: Count dependencies by type
+    const depsByType = repoLevelDependencies.reduce((acc, dep) => {
+      acc[dep.type] = (acc[dep.type] || 0) + 1;
+      return acc;
+    }, {});
+    console.log(`   🔍 Dependencies by type:`, depsByType);
+
+    // Debug: Show sample silent dependencies
+    const silentDeps = repoLevelDependencies.filter(dep => dep.type !== 'import_dependency');
+    if (silentDeps.length > 0) {
+      console.log(`   🎯 Sample silent dependencies (${silentDeps.length} total):`);
+      silentDeps.slice(0, 3).forEach(dep => {
+        console.log(`      ${dep.type}: ${dep.source} -> ${dep.target}`);
+      });
+    }
+
+    // Debug: Check for auth-service imports before Neo4j
+    const authImports = repoLevelDependencies.filter(dep =>
+      dep.type === 'import_dependency' &&
+      dep.source && dep.source.includes('auth-service')
+    );
+    console.log(`   🎯 Auth-service imports before Neo4j (${authImports.length} total):`);
+    authImports.forEach(dep => {
+      console.log(`      ${dep.source} -> ${dep.target}`);
+    });
+
+    await neo4j.createFileDependencyGraph(repoLevelDependencies, projectPath);
 
     // Step 5: Generate analysis report
     console.log('📊 Generating analysis report...');
-    const report = await generateAnalysisReport(projectPath, dependencyCommits, dependencies);
+    const report = await generateAnalysisReport(projectPath, filteredDependencyCommits, repoLevelDependencies);
 
     console.log('\n🎉 External Project Analysis Complete!');
     console.log('📊 Analysis Summary:');
-    console.log(`   📚 Commits processed: ${dependencyCommits.length}`);
-    console.log(`   🔍 Dependencies found: ${dependencies.length}`);
+
+    // Get file dependency statistics
+    const fileStats = await neo4j.getFileDependencyStats();
+
+    console.log(`   📁 TypeScript files processed: ${fileStats.totalFiles}`);
+    console.log(`   🔗 Import dependencies found: ${fileStats.totalDependencies}`);
+    console.log(`   🔍 Total dependencies detected: ${dependencies.length}`);
+    console.log(`   🎯 Repo-level dependencies stored: ${repoLevelDependencies.length}`);
+    console.log(`   🚫 Node_modules dependencies excluded: ${dependencies.length - repoLevelDependencies.length}`);
     console.log(`   📊 Risk level: ${report.overallRisk}`);
     console.log(`   🎯 Critical files: ${report.criticalFiles.join(', ')}`);
 
@@ -202,14 +308,34 @@ async function generateAnalysisReport(projectPath, commits, dependencies) {
 }
 
 async function testAnalysis(depCommands, testFile) {
-  if (!testFile) return;
+  if (!testFile) {
+    console.log('⏭️ Skipping test analysis - no critical files found');
+    return;
+  }
 
   console.log(`🕵️ Testing dep_blame on ${testFile}...`);
-  const blameResult = await depCommands.depBlame(testFile, { line: 1 });
+  try {
+    const blameResult = await depCommands.depBlame(testFile, { line: 1 });
 
-  console.log(`   🎯 Found origin: ${blameResult.commit.message}`);
-  console.log(`   ⚠️ Risk: ${blameResult.commit.bugRisk}`);
-  console.log(`   📅 Date: ${blameResult.commit.timestamp.toLocaleDateString()}`);
+    console.log(`   🎯 Found origin: ${blameResult.commit.message}`);
+    console.log(`   ⚠️ Risk: ${blameResult.commit.bugRisk}`);
+    console.log(`   📅 Date: ${blameResult.commit.timestamp.toLocaleDateString()}`);
+  } catch (error) {
+    console.log(`   ⚠️ Could not blame ${testFile}: ${error.message}`);
+    console.log(`   💡 This is normal for files without Git history or generated files`);
+
+    // Test with a different approach - try impact analysis instead
+    try {
+      console.log(`   🔄 Trying impact analysis instead...`);
+      const impactResult = await depCommands.depImpact([testFile], { radius: 1 });
+      console.log(`   📊 Impact analysis: Found ${impactResult.affectedFiles.length} related files`);
+      if (impactResult.affectedFiles.length > 0) {
+        console.log(`   🎯 Related files: ${impactResult.affectedFiles.slice(0, 3).join(', ')}`);
+      }
+    } catch (impactError) {
+      console.log(`   ℹ️ Impact analysis also not available - this is a fresh/simple project`);
+    }
+  }
 }
 
 // Command line interface

@@ -323,6 +323,55 @@ export class MongoDatabase {
     };
   }
 
+  /**
+   * Save a real-time change event
+   */
+  async saveChangeEvent(changeEvent: any): Promise<void> {
+    if (!this.db) throw new Error('Database not connected');
+
+    try {
+      const changeEvents = this.db.collection('change_events');
+      await changeEvents.insertOne(changeEvent);
+      console.log(`✅ Saved change event: ${changeEvent.type} ${changeEvent.file}`);
+    } catch (error) {
+      console.error('❌ Failed to save change event:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get recent change events
+   */
+  async getRecentChangeEvents(options: {
+    limit?: number;
+    since?: Date;
+    file?: string;
+    type?: 'added' | 'modified' | 'deleted';
+  } = {}): Promise<any[]> {
+    if (!this.db) throw new Error('Database not connected');
+
+    const changeEvents = this.db.collection('change_events');
+    const filter: any = {};
+
+    if (options.since) {
+      filter.timestamp = { $gte: options.since };
+    }
+
+    if (options.file) {
+      filter.file = { $regex: options.file, $options: 'i' };
+    }
+
+    if (options.type) {
+      filter.type = options.type;
+    }
+
+    return await changeEvents
+      .find(filter)
+      .sort({ timestamp: -1 })
+      .limit(options.limit || 50)
+      .toArray();
+  }
+
   async close(): Promise<void> {
     await this.client.close();
     console.log('✅ MongoDB connection closed');

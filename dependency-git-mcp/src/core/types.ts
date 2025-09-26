@@ -14,9 +14,9 @@ export interface DependencyCommit {
 }
 
 export interface InvisibleDependency {
-  type: "api_call" | "db_query" | "rmq_publish" | "env_var" | "config" | "external_service";
+  type: "api_call" | "db_query" | "rmq_publish" | "env_var" | "config" | "external_service" | "import_dependency";
   source: string; // File that makes the call
-  target: string; // API endpoint, queue name, etc.
+  target: string; // API endpoint, queue name, imported module, etc.
   pattern: string; // Regex/AST pattern that detected it
   confidence: number; // 0-1, how sure we are
   detectedAt: Date;
